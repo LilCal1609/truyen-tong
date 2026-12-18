@@ -1,4 +1,6 @@
 /target
 /TruyenTong.exe
+/TruyenTong.apk
+/android/build
 *.pdb
 *.log
