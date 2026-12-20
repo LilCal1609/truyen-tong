@@ -3,6 +3,7 @@ package com.truyentong.app;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -60,6 +61,7 @@ public class MainActivity extends Activity {
     private static final String KEY_PORT = "pc_port";
     private static final String KEY_PIN = "pc_pin";
     private static final int REQ_PICK_FILES = 1001;
+    private static final int REQ_HOST_PICK_FILES = 1002;
 
     private static final int COL_BG = 0xFF0B0E14;
     private static final int COL_PANEL = 0xFF131823;
@@ -73,12 +75,21 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private ScrollView connectPanel;
+    private ScrollView hostPanel;
     private TextView headerSub;
     private TextView statusText;
     private EditText ipInput;
     private EditText portInput;
     private EditText pinInput;
     private Button scanBtn;
+    private Button hostToggleBtn;
+    private Button hostPickBtn;
+    private Button hostCopyBtn;
+    private TextView hostAddrText;
+    private TextView hostPinText;
+    private TextView hostStatusText;
+    private TextView hostFilesText;
+    private PhoneHostServer hostServer;
     private ValueCallback<Uri[]> fileUploadCallback;
     private volatile boolean scanning = false;
 
@@ -124,24 +135,18 @@ public class MainActivity extends Activity {
         titleCol.addView(headerSub);
         topBar.addView(titleCol);
 
-        Button refreshBtn = makeBtn("Làm mới", false);
-        refreshBtn.setOnClickListener(v -> {
-            if (connectPanel.getVisibility() == View.VISIBLE) {
-                connectToSavedOrInputs();
-            } else {
-                webView.reload();
-            }
-        });
+        Button hostTabBtn = makeBtn("ĐTH ↔ ĐTH", false);
+        hostTabBtn.setOnClickListener(v -> showHostPanel());
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34));
         btnLp.setMargins(dp(6), 0, 0, 0);
-        topBar.addView(refreshBtn, btnLp);
+        topBar.addView(hostTabBtn, btnLp);
 
-        Button switchBtn = makeBtn("Đổi PC", false);
+        Button switchBtn = makeBtn("Kết nối", false);
         switchBtn.setOnClickListener(v -> {
             if (connectPanel.getVisibility() == View.VISIBLE && webView.getUrl() != null) {
                 showWebView();
             } else {
-                showConnectPanel("Nhập IP & PIN trên máy tính hoặc bấm Tự tìm trên Wi-Fi.", false);
+                showConnectPanel("Nhập IP & PIN trên PC hoặc Điện thoại phát, hoặc bấm Tự tìm trên Wi-Fi.", false);
             }
         });
         topBar.addView(switchBtn, btnLp);
@@ -161,6 +166,10 @@ public class MainActivity extends Activity {
 
         connectPanel = buildConnectPanel();
         content.addView(connectPanel, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        hostPanel = buildHostPanel();
+        hostPanel.setVisibility(View.GONE);
+        content.addView(hostPanel, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
 
@@ -292,7 +301,7 @@ public class MainActivity extends Activity {
         card.setPadding(dp(18), dp(20), dp(18), dp(20));
 
         TextView heading = new TextView(this);
-        heading.setText("Kết nối Máy tính (PC)");
+        heading.setText("Kết nối PC hoặc Điện thoại khác");
         heading.setTextColor(COL_TEXT);
         heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         heading.setTypeface(null, Typeface.BOLD);
@@ -304,13 +313,13 @@ public class MainActivity extends Activity {
         statusText.setPadding(0, dp(6), 0, dp(14));
         card.addView(statusText);
 
-        scanBtn = makeBtn("Tự tìm Máy tính trên Wi-Fi", true);
+        scanBtn = makeBtn("Tự tìm trên Wi-Fi (PC / ĐTH)", true);
         scanBtn.setOnClickListener(v -> startAutoScan());
         LinearLayout.LayoutParams fullLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
         fullLp.setMargins(0, 0, 0, dp(16));
         card.addView(scanBtn, fullLp);
 
-        card.addView(makeLabel("Địa chỉ IP Máy tính (xem trên app TruyenTong.exe)"));
+        card.addView(makeLabel("Địa chỉ IP (xem trên PC hoặc Điện thoại đang bật ĐTH ↔ ĐTH)"));
         ipInput = makeInput("Ví dụ: 192.168.1.12", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         card.addView(ipInput, inputLp());
 
@@ -345,7 +354,7 @@ public class MainActivity extends Activity {
         card.addView(connectBtn, connLp);
 
         TextView note = new TextView(this);
-        note.setText("• Điện thoại và Máy tính dùng chung Wi-Fi (hoặc Hotspot).\n• Video tải về lưu thẳng vào thư mục Downloads/TruyenTong/ với 100% độ nét gốc.");
+        note.setText("• Hai máy dùng chung Wi-Fi (hoặc 1 máy bật Điểm phát sóng / Hotspot cho máy kia kết nối).\n• Muốn gửi ĐTH ↔ ĐTH không cần máy tính: bấm nút ĐTH ↔ ĐTH ở góc trên phải.\n• Video tải về lưu thẳng vào Downloads/TruyenTong/ với 100% độ nét gốc.");
         note.setTextColor(COL_MUTED);
         note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         note.setPadding(0, dp(14), 0, 0);
@@ -354,6 +363,213 @@ public class MainActivity extends Activity {
         outer.addView(card, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         sv.addView(outer);
         return sv;
+    }
+
+    private ScrollView buildHostPanel() {
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(COL_BG);
+        sv.setFillViewport(true);
+
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setPadding(dp(20), dp(20), dp(20), dp(24));
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundRect(COL_PANEL, COL_BORDER, dp(16), dp(1)));
+        card.setPadding(dp(18), dp(20), dp(18), dp(20));
+
+        TextView heading = new TextView(this);
+        heading.setText("Truyền Điện thoại ↔ Điện thoại");
+        heading.setTextColor(COL_TEXT);
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        heading.setTypeface(null, Typeface.BOLD);
+        card.addView(heading);
+
+        hostStatusText = new TextView(this);
+        hostStatusText.setText("Bật phát trên máy này để điện thoại khác (Android hoặc iPhone) kết nối trực tiếp qua Wi-Fi / Hotspot, truyền video gốc 0% nén.");
+        hostStatusText.setTextColor(COL_MUTED);
+        hostStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        hostStatusText.setPadding(0, dp(6), 0, dp(14));
+        card.addView(hostStatusText);
+
+        hostToggleBtn = makeBtn("Bật phát ĐTH ↔ ĐTH", true);
+        hostToggleBtn.setOnClickListener(v -> toggleHostServer());
+        LinearLayout.LayoutParams fullLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        fullLp.setMargins(0, 0, 0, dp(14));
+        card.addView(hostToggleBtn, fullLp);
+
+        LinearLayout infoBox = new LinearLayout(this);
+        infoBox.setOrientation(LinearLayout.VERTICAL);
+        infoBox.setBackground(roundRect(COL_BG, COL_BORDER, dp(12), dp(1)));
+        infoBox.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        hostAddrText = new TextView(this);
+        hostAddrText.setText("Địa chỉ: Chưa bật");
+        hostAddrText.setTextColor(COL_TEXT);
+        hostAddrText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        infoBox.addView(hostAddrText);
+
+        hostPinText = new TextView(this);
+        hostPinText.setText("PIN: ----");
+        hostPinText.setTextColor(COL_ACCENT);
+        hostPinText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        hostPinText.setTypeface(null, Typeface.BOLD);
+        hostPinText.setPadding(0, dp(6), 0, dp(6));
+        infoBox.addView(hostPinText);
+
+        hostCopyBtn = makeBtn("Sao chép link mở nhanh (cho iPhone / Safari)", false);
+        hostCopyBtn.setEnabled(false);
+        hostCopyBtn.setOnClickListener(v -> copyHostUrl());
+        infoBox.addView(hostCopyBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)));
+
+        LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        boxLp.setMargins(0, 0, 0, dp(12));
+        card.addView(infoBox, boxLp);
+
+        hostPickBtn = makeBtn("Chọn Video / Ảnh từ máy này gửi sang máy kia", false);
+        hostPickBtn.setBackground(roundRect(0xFF1E3A5F, COL_ACCENT, dp(11), dp(1)));
+        hostPickBtn.setTextColor(COL_ACCENT);
+        hostPickBtn.setEnabled(false);
+        hostPickBtn.setOnClickListener(v -> pickHostOutgoingFiles());
+        card.addView(hostPickBtn, fullLp);
+
+        hostFilesText = new TextView(this);
+        hostFilesText.setText("• Máy Android kia: mở app Truyền Tống → bấm Tự tìm trên Wi-Fi → nhập 4 số PIN.\n• iPhone: mở Safari gõ đúng link http://<IP>:8765/?pin=<PIN> (không cần cài app).\n• File nhận được tự lưu thẳng vào Downloads/TruyenTong/.");
+        hostFilesText.setTextColor(COL_MUTED);
+        hostFilesText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        card.addView(hostFilesText);
+
+        outer.addView(card, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        sv.addView(outer);
+        return sv;
+    }
+
+    private void showHostPanel() {
+        webView.setVisibility(View.GONE);
+        connectPanel.setVisibility(View.GONE);
+        hostPanel.setVisibility(View.VISIBLE);
+        refreshHostUi();
+    }
+
+    private void toggleHostServer() {
+        if (hostServer != null && hostServer.isRunning()) {
+            hostServer.stop();
+            hostServer = null;
+            headerSub.setText("Đã tắt phát ĐTH ↔ ĐTH");
+            refreshHostUi();
+            return;
+        }
+        try {
+            PhoneHostServer srv = new PhoneHostServer(this, 8765, new PhoneHostServer.Listener() {
+                @Override
+                public void onFilesChanged(List<PhoneHostServer.SharedItem> items) {
+                    runOnUiThread(() -> renderHostFiles(items));
+                }
+
+                @Override
+                public void onLog(String msg) {
+                    runOnUiThread(() -> {
+                        hostStatusText.setText(msg);
+                        hostStatusText.setTextColor(COL_OK);
+                    });
+                }
+            });
+            srv.start();
+            hostServer = srv;
+            String ip = detectPrimaryLocalIp();
+            headerSub.setText("Đang phát " + ip + ":8765 • PIN " + srv.getPin());
+            refreshHostUi();
+        } catch (Exception e) {
+            hostStatusText.setText("Không bật được máy phát (cổng 8765): " + e.getMessage());
+            hostStatusText.setTextColor(COL_ERR);
+        }
+    }
+
+    private void refreshHostUi() {
+        boolean on = hostServer != null && hostServer.isRunning();
+        if (on) {
+            String ip = detectPrimaryLocalIp();
+            String url = "http://" + ip + ":" + hostServer.getPort() + "/?pin=" + hostServer.getPin();
+            hostToggleBtn.setText("Tắt phát ĐTH ↔ ĐTH");
+            hostToggleBtn.setBackground(roundRect(0xFF4A1D24, COL_ERR, dp(11), dp(1)));
+            hostToggleBtn.setTextColor(COL_ERR);
+            hostAddrText.setText("IP máy này: " + ip + "  •  Cổng: " + hostServer.getPort() + "\nLink trình duyệt / iPhone:\n" + url);
+            hostPinText.setText("PIN: " + hostServer.getPin());
+            hostCopyBtn.setEnabled(true);
+            hostPickBtn.setEnabled(true);
+            renderHostFiles(hostServer.getItems());
+        } else {
+            hostToggleBtn.setText("Bật phát ĐTH ↔ ĐTH");
+            hostToggleBtn.setBackground(roundRect(COL_ACCENT, COL_ACCENT, dp(11), 0));
+            hostToggleBtn.setTextColor(0xFF061019);
+            hostAddrText.setText("Địa chỉ: Chưa bật");
+            hostPinText.setText("PIN: ----");
+            hostCopyBtn.setEnabled(false);
+            hostPickBtn.setEnabled(false);
+        }
+    }
+
+    private void renderHostFiles(List<PhoneHostServer.SharedItem> items) {
+        if (items == null || items.isEmpty()) {
+            hostFilesText.setText("Chưa có file nào. Bấm nút Chọn Video / Ảnh ở trên để gửi sang máy kia, hoặc gửi từ máy kia qua đây!");
+            return;
+        }
+        StringBuilder sb = new StringBuilder("Danh sách file đang truyền (" + items.size() + "):\n");
+        for (PhoneHostServer.SharedItem it : items) {
+            sb.append(it.incoming ? "↓ [Đã nhận] " : "↑ [Đang chia sẻ] ")
+              .append(it.name)
+              .append(" (").append(PhoneHostServer.fmtSize(it.size)).append(")\n");
+        }
+        hostFilesText.setText(sb.toString().trim());
+    }
+
+    private void copyHostUrl() {
+        if (hostServer == null || !hostServer.isRunning()) return;
+        String url = "http://" + detectPrimaryLocalIp() + ":" + hostServer.getPort() + "/?pin=" + hostServer.getPin();
+        ClipboardManager cb = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cb != null) {
+            cb.setPrimaryClip(ClipData.newPlainText("TruyenTong", url));
+            Toast.makeText(this, "Đã copy link: " + url, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void pickHostOutgoingFiles() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(Intent.createChooser(intent, "Chọn Video / Ảnh gốc gửi sang máy kia"), REQ_HOST_PICK_FILES);
+        } catch (Exception e) {
+            Toast.makeText(this, "Không mở được trình chọn tệp", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private String detectPrimaryLocalIp() {
+        List<String> ips = detectOwnLocalIps();
+        for (String ip : ips) {
+            if (ip.startsWith("192.168.")) return ip;
+        }
+        return ips.isEmpty() ? "192.168.43.1" : ips.get(0);
+    }
+
+    private List<String> detectOwnLocalIps() {
+        List<String> out = new ArrayList<>();
+        try {
+            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                for (InetAddress addr : Collections.list(nif.getInetAddresses())) {
+                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
+                        String ip = addr.getHostAddress();
+                        if (ip != null && (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172."))) {
+                            if (!out.contains(ip)) out.add(ip);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
     }
 
     private void connectToSavedOrInputs() {
@@ -386,6 +602,7 @@ public class MainActivity extends Activity {
 
     private void showWebView() {
         connectPanel.setVisibility(View.GONE);
+        if (hostPanel != null) hostPanel.setVisibility(View.GONE);
         webView.setVisibility(View.VISIBLE);
     }
 
@@ -393,6 +610,7 @@ public class MainActivity extends Activity {
         statusText.setText(msg);
         statusText.setTextColor(isErr ? COL_ERR : COL_MUTED);
         webView.setVisibility(View.GONE);
+        if (hostPanel != null) hostPanel.setVisibility(View.GONE);
         connectPanel.setVisibility(View.VISIBLE);
     }
 
@@ -404,9 +622,9 @@ public class MainActivity extends Activity {
 
         runOnUiThread(() -> {
             scanBtn.setEnabled(false);
-            scanBtn.setText("Đang quét Wi-Fi tìm Máy tính...");
+            scanBtn.setText("Đang quét Wi-Fi tìm PC / ĐTH...");
             statusText.setTextColor(COL_ACCENT);
-            statusText.setText("Đang tìm TruyenTong.exe trên mạng Wi-Fi nội bộ (2–3 giây)...");
+            statusText.setText("Đang tìm Truyền Tống (PC hoặc Điện thoại phát) trên Wi-Fi (2–3 giây)...");
         });
 
         new Thread(() -> {
@@ -414,24 +632,25 @@ public class MainActivity extends Activity {
             scanning = false;
             runOnUiThread(() -> {
                 scanBtn.setEnabled(true);
-                scanBtn.setText("Tự tìm Máy tính trên Wi-Fi");
+                scanBtn.setText("Tự tìm trên Wi-Fi (PC / ĐTH)");
                 if (foundIp != null) {
                     ipInput.setText(foundIp);
                     statusText.setTextColor(COL_OK);
-                    statusText.setText("Đã tìm thấy Máy tính: " + foundIp + ":" + port + "! Nhập 4 số PIN trên PC rồi bấm Kết nối ngay.");
+                    statusText.setText("Đã tìm thấy máy phát: " + foundIp + ":" + port + "! Nhập 4 số PIN rồi bấm Kết nối ngay.");
                     String pin = pinInput.getText().toString().trim();
                     if (pin.length() == 4) {
                         connectTo(foundIp, String.valueOf(port), pin);
                     }
                 } else {
                     statusText.setTextColor(COL_ERR);
-                    statusText.setText("Chưa tìm thấy Máy tính trên Wi-Fi. Hãy kiểm tra TruyenTong.exe đang mở và Windows Firewall cho phép mạng Private.");
+                    statusText.setText("Chưa tìm thấy PC hay Điện thoại phát nào trên Wi-Fi. Hãy mở TruyenTong.exe trên PC hoặc bật ĐTH ↔ ĐTH trên máy kia.");
                 }
             });
         }).start();
     }
 
     private String scanSubnetForServer(int port) {
+        List<String> ownIps = detectOwnLocalIps();
         List<String> prefixes = detectLocalSubnets();
         if (prefixes.isEmpty()) {
             prefixes.add("192.168.1.");
@@ -441,6 +660,7 @@ public class MainActivity extends Activity {
         for (String prefix : prefixes) {
             for (int i = 1; i <= 254; i++) {
                 final String host = prefix + i;
+                if (ownIps.contains(host)) continue;
                 pool.submit(() -> {
                     if (found.get() != null) return;
                     if (probeTruyenTong(host, port)) {
@@ -555,7 +775,25 @@ public class MainActivity extends Activity {
             }
             fileUploadCallback.onReceiveValue(results);
             fileUploadCallback = null;
+        } else if (requestCode == REQ_HOST_PICK_FILES && resultCode == RESULT_OK && data != null && hostServer != null) {
+            ClipData clip = data.getClipData();
+            if (clip != null && clip.getItemCount() > 0) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    hostServer.addOutgoingUri(clip.getItemAt(i).getUri());
+                }
+            } else if (data.getData() != null) {
+                hostServer.addOutgoingUri(data.getData());
+            }
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (hostServer != null) {
+            hostServer.stop();
+            hostServer = null;
+        }
+        super.onDestroy();
     }
 
     @Override
